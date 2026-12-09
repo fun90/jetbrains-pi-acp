@@ -126,6 +126,8 @@ export class Agent {
   initialize(params) {
     if (!Number.isInteger(params.protocolVersion) || params.protocolVersion < 0) throw invalid(t('missingProtocolVersion'));
     this.clientCapabilities = object(params.clientCapabilities) ? params.clientCapabilities : {};
+    // OpenIDEA 的扩展更新（如 openidea_background_tasks）不在 ACP 标准内，只发给 OpenIDEA。
+    this.openidea = object(params.clientInfo) && params.clientInfo.name === 'OpenIDEA';
     this.initialized = true;
     // 终端登录：客户端追加环境变量重新运行适配器，进入 pi 交互界面执行 /login。
     // 声明 auth.terminal 的客户端沿用原启动参数；JetBrains Air 只在 _meta 中声明 terminal-auth，且不带原启动参数。

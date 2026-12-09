@@ -218,6 +218,22 @@ test('后台任务以计划显示在输入框上方：启动时运行中，回�
   await prompt(c, sid, '你好');
   assert.deepEqual(plans().at(-1).entries, []);
   assert.equal(plans().length, 4);
+  assert.ok(!c.updates(sid).some(update => update.sessionUpdate === 'openidea_background_tasks'),
+    '非 OpenIDEA 客户端不应收到扩展更新');
+});
+
+test('OpenIDEA 客户端收到运行中后台任务列表，任务结束后收到空列表，避免空闲回收时终止任务', async t => {
+  const c = await client(t);
+  await c.request('initialize', { protocolVersion: 1, clientCapabilities: {},
+    clientInfo: { name: 'OpenIDEA', version: '1.0.0' } });
+  const { sessionId: sid } = await newSession(c);
+  const reports = () => c.updates(sid).filter(update => update.sessionUpdate === 'openidea_background_tasks');
+  assert.equal((await prompt(c, sid, 'background')).result.stopReason, 'end_turn');
+  assert.deepEqual(reports().map(report => report.tasks),
+    [[{ task_id: 'bg-1', task_type: 'local_bash', description: '构建' }]]);
+  await c.wait(record => record.params?.update?.sessionUpdate === 'openidea_background_tasks' &&
+    record.params.update.tasks.length === 0);
+  assert.equal(reports().length, 2);
 });
 
 test('回合进行中结束的后台任务经 entry_appended 送达，回复结束时以完成状态发布', async t => {

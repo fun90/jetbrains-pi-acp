@@ -43,7 +43,7 @@ IDE 必须能找到 `npx`，必要时使用其绝对路径。菜单位置随 IDE
 - 上下文压缩和模型自动重试以工具调用卡片展示状态，压缩摘要在历史回放时一并显示。
 - 会话配置：模型、推理级别和权限模式（完全访问、标准访问、只读、规划）。
 - 展示内置 `edit`、`write` 工具的文件 diff，实时执行和历史回放都可见。
-- 安装 [`pi-background-tasks`](https://www.npmjs.com/package/@maxiaochao/pi-background-tasks) 扩展时，后台任务以 ACP 计划（`plan`）显示在输入框上方：启动后为运行中，完成通知到达后显示结果和耗时，下次提问时清除已结束的任务。
+- 安装 [`pi-background-tasks`](https://www.npmjs.com/package/@maxiaochao/pi-background-tasks) 扩展时，后台任务以 ACP 计划（`plan`）显示在输入框上方：启动后为运行中，完成通知到达后显示结果和耗时，下次提问时清除已结束的任务。在 OpenIDEA 中，适配器还会通过其 `openidea_background_tasks` 更新报告运行中的任务，OpenIDEA 会等任务结束后才回收空闲的 agent 进程，不会连带终止任务。
 - 转发客户端提供的 stdio、HTTP MCP 服务器，包括 IDE 工具。
 - 本地命令：`/status` 查看模型、权限模式、token、费用和上下文用量；`/compact [要求]` 压缩上下文；`/reload` 重新加载 pi 的模型、扩展、skills 和提示词。本地命令忽略附件（包括 Air 排在命令之前的 `@` 引用），`/status`、`/reload` 忽略多余参数；带图片的输入按普通提示发给模型。pi 的扩展命令、提示词模板和 skills 也会出现在命令列表中。
 - pi 扩展的确认、选择、输入对话框在客户端支持时转为 ACP 表单（elicitation），否则按取消处理。扩展自带的选项序号（如 `1. `）会去掉，由客户端编号；标题中的纯文本预览放进代码块展示。扩展通知在客户端支持时作为 `notice` 展示，否则在回合中显示为回答文字。

@@ -39,6 +39,7 @@ export class Session {
     this.background = new Map();
     this.backgroundTimer = null;
     this.backgroundPendingFinish = false;
+    this.backgroundReported = '[]';
     this.messageId = randomUUID();
     this.cards = new Set();
     this.retryId = null;
@@ -78,6 +79,8 @@ export class Session {
     this.failure = error;
     this.clearBackgroundTimer();
     this.backgroundPendingFinish = false;
+    // pi 已退出，它启动的后台任务随之结束。
+    this.reportBackground([]);
     this.agent.cancelRequests(this);
     for (const toolCallId of [...this.tools.keys(), ...this.cards]) this.failCall(toolCallId);
     this.tools.clear();
@@ -92,6 +95,8 @@ export class Session {
     this.backgroundPendingFinish = false;
     try { await this.cancel(); } catch { /* 进程已退出时直接关闭。 */ }
     this.agent.cancelRequests(this);
+    // 适配器整体退出时客户端连接可能已断开，不再通知。
+    if (!this.agent.closing) this.reportBackground([]);
     try { await this.pi?.close(); }
     finally { if (this.directory) await rm(this.directory, { recursive: true, force: true }); }
   }
@@ -505,6 +510,7 @@ export class Session {
       changed = true;
     }
     if (!changed) return;
+    this.reportBackground([...this.background.values()].filter(task => task.status === 'running'));
     // 全部任务结束且 pi 正在处理完成通知时，等到模型回复结束（agent_settled）再发最终 completed 关闭面板。
     if (this.running && !this.hasRunningBackground()) {
       this.clearBackgroundTimer();
@@ -512,6 +518,17 @@ export class Session {
       return;
     }
     this.publishBackground();
+  }
+
+  // OpenIDEA 会在会话空闲 5 分钟后结束 agent 进程（Task::release_when_idle），pi 的后台任务随之被终止。
+  // 通过其 openidea_background_tasks 扩展更新告知运行中的任务，列表非空时它会推迟回收，清空后重新计时。
+  reportBackground(tasks) {
+    if (!this.agent.openidea) return;
+    const list = tasks.map(task => ({ task_id: task.id, task_type: 'local_bash', description: task.description || task.id }));
+    const reported = JSON.stringify(list);
+    if (reported === this.backgroundReported) return;
+    this.backgroundReported = reported;
+    this.update({ sessionUpdate: 'openidea_background_tasks', tasks: list });
   }
 
   clearBackgroundTimer() {
