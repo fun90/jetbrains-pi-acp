@@ -7,8 +7,10 @@ import { PiProcess } from './pi.js';
 import { commandText, convertPrompt, fallbackTitle, typedText } from './convert.js';
 import { authRequired, invalid } from './errors.js';
 import { READ_ONLY_TOOLS, toolCall, toolResult } from './tools.js';
-import { displayOptions, fencePreviews } from './dialog.js';
+import { displayOptions, fencePreviews, hasCustomAnswer } from './dialog.js';
 import { t } from './i18n.js';
+import { isCustomAnswerDialog, isQuestionDialog, parseQuestions, QUESTIONNAIRE_TOOL, questionnaireAnswers,
+  questionnaireSchema } from './questionnaire.js';
 
 export const extensionPath = fileURLToPath(new URL('../extensions/acp.ts', import.meta.url));
 // 权限模式 id → i18n key；说明文案的 key 为 `${key}Description`。
@@ -39,6 +41,8 @@ export class Session {
     this.running = false;
     this.failure = null;
     this.tools = new Map();
+    // 进行中的 ask_user_question 问卷，按工具调用 ID 登记。
+    this.questionnaires = new Map();
     this.allowedTools = new Set();
     this.blocks = new Map();
     this.background = new Map();
@@ -357,6 +361,7 @@ export class Session {
       case 'agent_settled':
         this.running = false;
         this.failUnexecutedTools();
+        this.questionnaires.clear();
         if (this.backgroundPendingFinish) this.publishBackground();
         if (turn) {
           turn.settled = true;
@@ -430,6 +435,8 @@ export class Session {
       case 'tool_execution_start': {
         const sessionUpdate = this.tools.has(event.toolCallId) ? 'tool_call_update' : 'tool_call';
         this.tools.set(event.toolCallId, { name: event.toolName, args: event.args, started: true });
+        const questions = event.toolName === QUESTIONNAIRE_TOOL ? parseQuestions(event.args) : null;
+        if (questions) this.questionnaires.set(event.toolCallId, { id: event.toolCallId, questions, answers: null, index: 0, typing: false });
         this.update({ sessionUpdate, ...toolCall(this.cwd, event.toolCallId, event.toolName, event.args),
           status: READ_ONLY_TOOLS.includes(event.toolName) ? 'in_progress' : 'pending' });
         break;
@@ -441,7 +448,10 @@ export class Session {
         this.update({ sessionUpdate: 'tool_call_update', toolCallId: event.toolCallId,
           status: !done ? 'in_progress' : event.isError ? 'failed' : 'completed',
           ...toolResult(this.cwd, tool.name, tool.args, done ? event.result : event.partialResult, event.isError, done) });
-        if (done) this.tools.delete(event.toolCallId);
+        if (done) {
+          this.tools.delete(event.toolCallId);
+          this.questionnaires.delete(event.toolCallId);
+        }
         if (done && tool.name === 'background_task' && !event.isError) this.trackBackground(event.result?.details);
         break;
       }
@@ -666,20 +676,77 @@ export class Session {
       this.respond(event, { cancelled: true });
       return;
     }
-    const shown = event.method === 'select' ? displayOptions(event.options) : undefined;
+    if (await this.answerQuestionnaire(event)) return;
+    // 自定义回答选项改为紧跟选择字段的 value__other 输入框：JetBrains Air 把它折叠成选项列表末尾的 Other 行，
+    // 免去选中提交后再弹一次输入框，因此不再单列该选项。
+    const custom = event.method === 'select' && hasCustomAnswer(event.options);
+    const shown = event.method === 'select' ? displayOptions(event.options).slice(0, custom ? -1 : undefined) : undefined;
     const value = event.method === 'confirm' ? { type: 'boolean', default: false }
       : event.method === 'select' ? { type: 'string', enum: shown }
         : { type: 'string', ...(event.placeholder ? { title: event.placeholder } : {}),
           ...(typeof event.prefill === 'string' ? { default: event.prefill } : {}) };
     const result = await this.agent.request(this, 'elicitation/create', { sessionId: this.id, mode: 'form',
       message: [fencePreviews(event.title || t('piNeedsInput')), event.message].filter(Boolean).join('\n\n'),
-      requestedSchema: { type: 'object', properties: { value }, required: ['value'] } });
-    let answer = result?.action === 'accept' ? result.content?.value : undefined;
-    // 选择题回传扩展提供的原始选项文本。
-    if (shown) answer = event.options[shown.indexOf(answer)];
+      requestedSchema: { type: 'object', ...(custom ? {} : { required: ['value'] }),
+        properties: { value, ...(custom ? { value__other: { type: 'string', title: t('customAnswer') } } : {}) } } });
+    const content = result?.action === 'accept' ? result.content : undefined;
+    const typed = custom && typeof content?.value__other === 'string' ? content.value__other.trim() : '';
+    let answer = content?.value;
+    // 选择题回传扩展提供的原始选项文本；填写了自定义回答时优先回传原文，都没填则回传自定义选项由扩展再弹输入框。
+    if (typed) answer = typed;
+    else if (shown) answer = event.options[shown.indexOf(answer)] ?? (custom && content ? event.options.at(-1) : undefined);
     if (event.method === 'confirm' && typeof answer === 'boolean') this.respond(event, { confirmed: answer });
     else if (event.method !== 'confirm' && typeof answer === 'string') this.respond(event, { value: answer });
     else this.respond(event, { cancelled: true });
+  }
+
+  // 多题问卷在首个对话框到达时合并成一个表单（Air 中分页作答、最后提交），后续对话框按收集的答案代答。
+  // 已代答返回 true；对话框与预期不符时放弃该问卷，交回逐题处理。
+  async answerQuestionnaire(event) {
+    const open = [...this.questionnaires.values()].filter(state => state.index < state.questions.length);
+    // 对话框不带工具调用 ID，并行的问卷无法区分归属。
+    if (open.length !== 1) return false;
+    const state = open[0];
+    const question = state.questions[state.index];
+    if (state.typing) {
+      state.typing = false;
+      if (!isCustomAnswerDialog(question, event)) {
+        this.questionnaires.delete(state.id);
+        return false;
+      }
+      const { text } = state.answers[state.index++];
+      // 用户未作答时交给通用输入表单。
+      if (!text) return false;
+      this.respond(event, { value: text });
+      return true;
+    }
+    if (!isQuestionDialog(question, event)) {
+      this.questionnaires.delete(state.id);
+      return false;
+    }
+    if (!state.answers) {
+      const result = await this.agent.request(this, 'elicitation/create', { sessionId: this.id, mode: 'form',
+        message: t('questionnaireMessage'), requestedSchema: questionnaireSchema(state.questions, t('customAnswer')) });
+      if (result?.action !== 'accept' || this.questionnaires.get(state.id) !== state || this.turn?.cancelled) {
+        this.questionnaires.delete(state.id);
+        this.respond(event, { cancelled: true });
+        return true;
+      }
+      state.answers = questionnaireAnswers(state.questions, result.content);
+    }
+    const answer = state.answers[state.index];
+    if (question.multi) {
+      state.index++;
+      this.respond(event, { value: answer.reply });
+    } else if (answer.option !== undefined) {
+      state.index++;
+      this.respond(event, { value: event.options[answer.option] });
+    } else {
+      // 自定义文本经自定义回答选项后的输入框原样传入，避免纯数字或与选项同名的文本被当作选项。
+      state.typing = true;
+      this.respond(event, { value: event.options.at(-1) });
+    }
+    return true;
   }
 
   // ---- 历史回放 ----

@@ -72,6 +72,8 @@ const zh = {
   userDenied: '用户未授权此工具调用',
   permissionChannelUnavailable: 'IDE 授权通道不可用',
   piNeedsInput: 'pi 需要输入',
+  customAnswer: '输入你自己的回答（填写后忽略所选选项）',
+  questionnaireMessage: '请回答以下问题',
   loginMethodName: '登录 pi 模型提供商',
   loginMethodDescription: '在终端 pi 中输入 /login，完成登录后退出并返回 IDE',
 
@@ -188,6 +190,8 @@ const en = {
   userDenied: 'The user did not authorize this tool call',
   permissionChannelUnavailable: 'IDE permission channel is unavailable',
   piNeedsInput: 'pi needs input',
+  customAnswer: 'Type your own answer (overrides the selected option)',
+  questionnaireMessage: 'Please answer the following questions',
   loginMethodName: 'Sign in to a pi model provider',
   loginMethodDescription: 'Run /login in pi in the terminal, then exit and return to the IDE after signing in',
 

@@ -54,6 +54,58 @@ const finish = () => {
   } else settle(false);
 };
 
+// 按 rpiv-ask-user-question 2.16.0 rpc-fallback.ts 的 RPC 回退逐题弹框；未得到回答时返回 null。
+const dialog = (method, title, extra) => new Promise(resolve => {
+  const id = randomUUID();
+  pendingUi = { id, kind: 'dialog', resolve };
+  send({ type: 'extension_ui_request', id, method, title, ...extra });
+});
+const QUESTIONS = [
+  { question: '选框架？', header: '框架', options: [{ label: '甲', description: '说明一', preview: '第一行\n  缩进 ```' },
+    { label: '乙', description: '说明二' }] },
+  { question: '要哪些功能？', header: '功能', multiSelect: true,
+    options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }, { label: 'C', description: 'c' }] },
+  { question: '第三题\r\n续', header: '', options: [{ label: '是', description: '' }, { label: '否', description: '' }] },
+];
+async function questionnaire(message) {
+  const ids = message === 'questionnaire-parallel' ? ['ask-1', 'ask-2'] : ['ask-1'];
+  // 参数按模型偶尔产生的 JSON 字符串形式发送，题目中带 CRLF。
+  for (const toolCallId of ids) send({ type: 'tool_execution_start', toolCallId, toolName: 'ask_user_question',
+    args: { questions: JSON.stringify(QUESTIONS) } });
+  const answers = [];
+  let cancelled = false;
+  for (const [index, raw] of QUESTIONS.entries()) {
+    const q = { ...raw, question: raw.question.replace(/\r\n/g, '\n') };
+    if (message === 'questionnaire-mismatch' && index === 1) q.question = '改过的问题？';
+    const header = q.header ? `[${q.header}] ` : '';
+    const lines = q.options.map((o, i) => `${i + 1}. ${o.label} — ${o.description}`);
+    if (q.multiSelect) {
+      const value = await dialog('input', `${header}${q.question}\n\n${lines.join('\n')}\n\nEnter the numbers of all that apply.`,
+        { placeholder: '1,3; custom answer' });
+      if (value == null) { cancelled = true; break; }
+      answers.push(`多选:${value}`);
+      continue;
+    }
+    const previews = q.options.flatMap((o, i) => o.preview ? [`--- ${i + 1}. ${o.label} preview ---\n${o.preview}`] : []);
+    const title = `${header}${q.question}${previews.length ? `\n\n${previews.join('\n\n')}` : ''}`;
+    const options = [...lines, `${lines.length + 1}. Type something.`];
+    let answer;
+    while (answer === undefined) {
+      const chosen = await dialog('select', title, { options });
+      if (chosen == null) break;
+      if (chosen !== options.at(-1)) { answer = chosen; break; }
+      const typed = await dialog('input', `${header}${q.question}\n\n${lines.join('\n')}\n\nType your answer:`, { placeholder: '' });
+      if (typed?.trim()) answer = `自定义:${typed}`;
+    }
+    if (answer === undefined) { cancelled = true; break; }
+    answers.push(answer);
+  }
+  for (const toolCallId of ids) send({ type: 'tool_execution_end', toolCallId, toolName: 'ask_user_question', isError: false,
+    result: { content: [{ type: 'text', text: 'done' }] } });
+  reply(cancelled ? '问卷已取消' : `回答：${answers.join(' | ')}`);
+  timer = setTimeout(finish, 20);
+}
+
 function run(message) {
   active = true;
   send({ type: 'agent_start' });
@@ -181,6 +233,7 @@ function run(message) {
     reply('已处理');
     return settle(false);
   }
+  if (message.startsWith('questionnaire')) return questionnaire(message);
   if (message === 'ask') {
     pendingUi = { id: 'ui-2', kind: 'ask' };
     return send({ type: 'extension_ui_request', id: 'ui-2', method: 'select', title: '选一个', options: ['甲', '乙'] });
@@ -248,6 +301,7 @@ readJsonl(process.stdin, request => {
       const ui = pendingUi;
       if (!ui || ui.id !== request.id) return;
       pendingUi = undefined;
+      if (ui.kind === 'dialog') return ui.resolve(request.cancelled ? null : request.value);
       if (ui.kind === 'ask') reply(request.cancelled ? '已取消' : `选择了${request.value}`);
       else {
         const result = { content: [{ type: 'text', text: request.confirmed ? '已写入' : '已拒绝' }],

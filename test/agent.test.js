@@ -169,7 +169,8 @@ test('扩展对话框按客户端能力转成表单，扩展命令通知显示�
   const { sessionId: sid } = await newSession(c);
   const running = prompt(c, sid, 'ask');
   const ask = await c.wait(record => record.method === 'elicitation/create');
-  assert.deepEqual(ask.params.requestedSchema.properties.value, { type: 'string', enum: ['甲', '乙'] });
+  assert.deepEqual(ask.params.requestedSchema.properties, { value: { type: 'string', enum: ['甲', '乙'] } });
+  assert.deepEqual(ask.params.requestedSchema.required, ['value']);
   c.send({ jsonrpc: '2.0', id: ask.id, result: { action: 'accept', content: { value: '乙' } } });
   await running;
   assert.match(messageText(c.updates(sid)), /选择了乙/);
@@ -177,11 +178,34 @@ test('扩展对话框按客户端能力转成表单，扩展命令通知显示�
   // 自带序号的选项去掉序号展示，回传原始选项；标题中的预览放进代码块。
   const numbered = prompt(c, sid, 'ask-numbered');
   const form = await c.wait(record => record.method === 'elicitation/create' && record.id !== ask.id);
-  assert.deepEqual(form.params.requestedSchema.properties.value.enum, ['甲 — 说明', '乙 — 说明', 'Type something.']);
+  assert.deepEqual(form.params.requestedSchema.properties.value.enum, ['甲 — 说明', '乙 — 说明']);
   assert.equal(form.params.message, '[单选] 选一个\n\n**1. 甲**\n\n````text\n第一行\n  缩进 ```\n````');
   c.send({ jsonrpc: '2.0', id: form.id, result: { action: 'accept', content: { value: '乙 — 说明' } } });
   await numbered;
   assert.match(messageText(c.updates(sid)), /选择了2\. 乙 — 说明/);
+
+  // 末项为自定义回答选项时，改为紧跟的 value__other 输入框（Air 折叠为 Other 行）：填写后回传原文，
+  // 什么都不填则回传该选项让扩展再弹输入框。
+  assert.deepEqual(Object.keys(form.params.requestedSchema.properties), ['value', 'value__other']);
+  assert.deepEqual(form.params.requestedSchema.properties.value__other, { type: 'string', title: msg('customAnswer') });
+  assert.equal(form.params.requestedSchema.required, undefined);
+  const typed = prompt(c, sid, 'ask-numbered');
+  const typedForm = await c.wait(record => record.method === 'elicitation/create' && ![ask.id, form.id].includes(record.id));
+  c.send({ jsonrpc: '2.0', id: typedForm.id, result: { action: 'accept', content: { value: '甲 — 说明', value__other: ' 丙 ' } } });
+  await typed;
+  assert.match(messageText(c.updates(sid)), /选择了丙/);
+  const empty = prompt(c, sid, 'ask-numbered');
+  const emptyForm = await c.wait(record => record.method === 'elicitation/create' &&
+    ![ask.id, form.id, typedForm.id].includes(record.id));
+  c.send({ jsonrpc: '2.0', id: emptyForm.id, result: { action: 'accept', content: { value: '' } } });
+  await empty;
+  assert.match(messageText(c.updates(sid)), /选择了3\. Type something\./);
+  const cancelled = prompt(c, sid, 'ask-numbered');
+  const cancelledForm = await c.wait(record => record.method === 'elicitation/create' &&
+    ![ask.id, form.id, typedForm.id, emptyForm.id].includes(record.id));
+  c.send({ jsonrpc: '2.0', id: cancelledForm.id, result: { action: 'cancel' } });
+  await cancelled;
+  assert.match(messageText(c.updates(sid)), /已取消/);
 
   let from = c.records.length;
   assert.equal((await prompt(c, sid, '/fixture')).result.stopReason, 'end_turn');
@@ -192,6 +216,80 @@ test('扩展对话框按客户端能力转成表单，扩展命令通知显示�
   from = c.records.length;
   assert.equal((await prompt(c, sid, '跟进')).result.stopReason, 'end_turn');
   assert.match(messageText(c.updates(sid, from)), /排队：跟进/);
+});
+
+test('多题问卷合并为一个分页表单，提交后按顺序代答扩展的逐题对话框', async t => {
+  const c = await client(t);
+  await initialize(c, { elicitation: { form: {} } });
+  const { sessionId: sid } = await newSession(c);
+  const forms = from => c.records.slice(from).filter(record => record.method === 'elicitation/create');
+  const ask = async (text, answer) => {
+    const from = c.records.length;
+    const running = prompt(c, sid, text);
+    const form = await c.wait(record => record.method === 'elicitation/create', from);
+    c.send({ jsonrpc: '2.0', id: form.id, result: answer });
+    return { form, running, from };
+  };
+
+  // 单选选项、多选勾选含分号的自定义文本、纯数字自定义文本都原样到达扩展；全程只弹一个表单。
+  let { form, running, from } = await ask('questionnaire', { action: 'accept', content: {
+    q0: '乙 — 说明二', q1: ['C — c', 'A — a'], q1__other: '自定义;含分号', q2__other: ' 2 ' } });
+  const schema = form.params.requestedSchema;
+  assert.deepEqual(Object.keys(schema.properties), ['q0', 'q0__other', 'q1', 'q1__other', 'q2', 'q2__other']);
+  assert.equal(schema.required, undefined);
+  assert.equal(form.params.message, msg('questionnaireMessage'));
+  assert.deepEqual(schema.properties.q0, { title: '[框架] 选框架？', description: '**甲**\n\n````text\n第一行\n  缩进 ```\n````',
+    type: 'string', enum: ['甲 — 说明一', '乙 — 说明二'] });
+  assert.deepEqual(schema.properties.q1, { title: '[功能] 要哪些功能？', type: 'array',
+    items: { type: 'string', enum: ['A — a', 'B — b', 'C — c'] } });
+  assert.equal(schema.properties.q2.title, '第三题\n续');
+  assert.deepEqual(schema.properties.q2__other, { type: 'string', title: msg('customAnswer') });
+  await running;
+  assert.match(messageText(c.updates(sid)), /回答：2\. 乙 — 说明二 \| 多选:1,3; 自定义;含分号 \| 自定义:2/);
+  assert.equal(forms(from).length, 1);
+
+  // 单选题未作答时，由扩展的追加输入框单独收取。
+  ({ running, from } = await ask('questionnaire', { action: 'accept', content: { q0: '甲 — 说明一' } }));
+  const input = await c.wait(record => record.method === 'elicitation/create' && forms(from).length === 2, from);
+  assert.deepEqual(Object.keys(input.params.requestedSchema.properties), ['value']);
+  c.send({ jsonrpc: '2.0', id: input.id, result: { action: 'accept', content: { value: '手填' } } });
+  await running;
+  assert.match(messageText(c.updates(sid, from)), /回答：1\. 甲 — 说明一 \| 多选: \| 自定义:手填/);
+
+  // 取消表单即取消整个问卷。
+  ({ running, from } = await ask('questionnaire', { action: 'cancel' }));
+  await running;
+  assert.match(messageText(c.updates(sid, from)), /问卷已取消/);
+  assert.equal(forms(from).length, 1);
+
+  // 中途对话框与预期不符时放弃代答，后续逐题弹框。
+  ({ running, from } = await ask('questionnaire-mismatch', { action: 'accept', content: { q0: '乙 — 说明二' } }));
+  const fallback = await c.wait(record => record.method === 'elicitation/create' && forms(from).length === 2, from);
+  assert.match(fallback.params.message, /改过的问题/);
+  c.send({ jsonrpc: '2.0', id: fallback.id, result: { action: 'accept', content: { value: '2' } } });
+  const third = await c.wait(record => record.method === 'elicitation/create' && forms(from).length === 3, from);
+  assert.deepEqual(third.params.requestedSchema.properties.value.enum, ['是 — ', '否 — ']);
+  c.send({ jsonrpc: '2.0', id: third.id, result: { action: 'accept', content: { value: '否 — ' } } });
+  await running;
+  assert.match(messageText(c.updates(sid, from)), /回答：2\. 乙 — 说明二 \| 多选:2 \| 2\. 否 — /);
+
+  // 并行的问卷无法区分对话框归属，不合并。
+  ({ form, running, from } = await ask('questionnaire-parallel', { action: 'cancel' }));
+  assert.deepEqual(Object.keys(form.params.requestedSchema.properties), ['value', 'value__other']);
+  await running;
+
+  // 表单挂起时取消回合，回合以取消结束，下一个问卷照常合并。
+  from = c.records.length;
+  running = prompt(c, sid, 'questionnaire');
+  const stale = await c.wait(record => record.method === 'elicitation/create', from);
+  c.send({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: sid } });
+  assert.equal((await running).result.stopReason, 'cancelled');
+  // 取消后迟到的旧表单结果被忽略，不会用来代答下一个问卷。
+  c.send({ jsonrpc: '2.0', id: stale.id, result: { action: 'accept', content: { q0: '乙 — 说明二' } } });
+  ({ form, running, from } = await ask('questionnaire', { action: 'cancel' }));
+  assert.ok(form.params.requestedSchema.properties.q0__other);
+  await running;
+  assert.match(messageText(c.updates(sid, from)), /问卷已取消/);
 });
 
 test('后台任务以计划显示在输入框上方：启动时运行中，回合结束后重新发布，全部完成后等回复结束再更新，下次提问时清除', async t => {

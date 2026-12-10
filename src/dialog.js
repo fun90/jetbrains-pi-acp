@@ -9,15 +9,27 @@ export function displayOptions(options) {
   return shown;
 }
 
-// 把 "--- 1. 标签 preview ---" 后的纯文本预览放进代码块，避免按 Markdown 渲染时丢失换行和缩进。
-// 围栏比预览中最长的反引号串更长。
+// rpiv-ask-user-question 在 RPC 模式下追加的自定义回答选项（各语言版本），选中后才另弹输入框。
+const CUSTOM_ANSWER_LABELS = new Set(['Type something.', 'Schreibe etwas.', 'Escribe algo.', 'Écrivez quelque chose.',
+  'Digite algo.', 'Escreva algo.', 'Введите что-нибудь.', 'Введіть щось.', '输入内容']);
+
+// 末项为带序号的自定义回答选项时返回 true；该扩展把非选项文本当作用户自己的回答。
+export function hasCustomAnswer(options) {
+  const prefix = `${options.length}. `;
+  const last = options.at(-1) ?? '';
+  return options.length > 1 && last.startsWith(prefix) && CUSTOM_ANSWER_LABELS.has(last.slice(prefix.length).trim());
+}
+
+// 纯文本放进代码块，避免按 Markdown 渲染时丢失换行和缩进；围栏比内容中最长的反引号串更长。
+export function fenced(text) {
+  const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(run => run.length + 1)));
+  return `${fence}text\n${text}\n${fence}`;
+}
+
+// 把 "--- 1. 标签 preview ---" 后的纯文本预览放进代码块。
 export function fencePreviews(title) {
   const [head, ...parts] = title.split(/\n\n--- (\d+\. .*?) preview ---\n/);
   let text = head;
-  for (let index = 0; index < parts.length; index += 2) {
-    const preview = parts[index + 1];
-    const fence = '`'.repeat(Math.max(3, ...(preview.match(/`+/g) ?? []).map(run => run.length + 1)));
-    text += `\n\n**${parts[index]}**\n\n${fence}text\n${preview}\n${fence}`;
-  }
+  for (let index = 0; index < parts.length; index += 2) text += `\n\n**${parts[index]}**\n\n${fenced(parts[index + 1])}`;
   return text;
 }
