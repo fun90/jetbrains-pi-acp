@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCustomAnswerDialog, isQuestionDialog, parseQuestions, questionnaireAnswers } from '../src/questionnaire.js';
+import { isCustomAnswerDialog, isQuestionDialog, parseQuestions, questionnaireAnswers, questionnaireMessage } from '../src/questionnaire.js';
 
 const question = { question: '选哪个？', header: '选择', options: [{ label: '甲', description: '一' }, { label: '乙', description: '二' }] };
 
@@ -40,4 +40,11 @@ test('表单结果换算为逐题回答', () => {
   assert.deepEqual(questionnaireAnswers(questions, { q0: '乙 — 二', q0__other: ' 自定义 ', q1__other: '只填文本' }),
     [{ text: '自定义' }, { reply: '; 只填文本' }]);
   assert.deepEqual(questionnaireAnswers(questions, { q0: '', q0__other: '  ' }), [{}, { reply: '' }]);
+});
+
+test('只有一题时题目和预览放进表单说明，多题时使用通用说明', () => {
+  const single = parseQuestions({ questions: [{ ...question, options: [{ ...question.options[0], preview: '代码' }, question.options[1]] }] });
+  assert.equal(questionnaireMessage(single, '通用'), '[选择] 选哪个？\n\n**甲**\n\n```text\n代码\n```');
+  assert.equal(questionnaireMessage(parseQuestions({ questions: [question] }), '通用'), '[选择] 选哪个？');
+  assert.equal(questionnaireMessage(parseQuestions({ questions: [question, { ...question, question: '另一题？' }] }), '通用'), '通用');
 });

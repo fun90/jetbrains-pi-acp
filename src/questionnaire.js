@@ -67,11 +67,19 @@ export function isCustomAnswerDialog(question, event) {
 
 // 每题一个选择字段，紧跟 <字段>__other 输入框：JetBrains Air 把它折叠成选项列表末尾的 Other 行。
 // 字段都不必填，用户可只填 Other；预览放进各题说明的代码块。
+const previewsOf = question => question.options.filter(option => option.preview)
+  .map(option => `**${option.label}**\n\n${fenced(option.preview)}`).join('\n\n');
+
+// 表单说明：只有一题时 Air 只显示说明、不显示字段标题，因此把题目和预览放进说明；多题时各页显示字段标题。
+export function questionnaireMessage(questions, fallback) {
+  if (questions.length !== 1) return fallback;
+  return [questions[0].prefix, previewsOf(questions[0])].filter(Boolean).join('\n\n');
+}
+
 export function questionnaireSchema(questions, customTitle) {
   const properties = {};
   questions.forEach((question, index) => {
-    const previews = question.options.filter(option => option.preview)
-      .map(option => `**${option.label}**\n\n${fenced(option.preview)}`).join('\n\n');
+    const previews = previewsOf(question);
     const choices = question.options.map(choice);
     properties[`q${index}`] = { title: question.prefix, ...(previews ? { description: previews } : {}),
       ...(question.multi ? { type: 'array', items: { type: 'string', enum: choices } } : { type: 'string', enum: choices }) };

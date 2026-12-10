@@ -10,7 +10,7 @@ import { READ_ONLY_TOOLS, toolCall, toolResult } from './tools.js';
 import { displayOptions, fencePreviews, hasCustomAnswer } from './dialog.js';
 import { t } from './i18n.js';
 import { isCustomAnswerDialog, isQuestionDialog, parseQuestions, QUESTIONNAIRE_TOOL, questionnaireAnswers,
-  questionnaireSchema } from './questionnaire.js';
+  questionnaireMessage, questionnaireSchema } from './questionnaire.js';
 
 export const extensionPath = fileURLToPath(new URL('../extensions/acp.ts', import.meta.url));
 // 权限模式 id → i18n key；说明文案的 key 为 `${key}Description`。
@@ -726,7 +726,7 @@ export class Session {
     }
     if (!state.answers) {
       const result = await this.agent.request(this, 'elicitation/create', { sessionId: this.id, mode: 'form',
-        message: t('questionnaireMessage'), requestedSchema: questionnaireSchema(state.questions, t('customAnswer')) });
+        message: questionnaireMessage(state.questions, t('questionnaireMessage')), requestedSchema: questionnaireSchema(state.questions, t('customAnswer')) });
       if (result?.action !== 'accept' || this.questionnaires.get(state.id) !== state || this.turn?.cancelled) {
         this.questionnaires.delete(state.id);
         this.respond(event, { cancelled: true });
