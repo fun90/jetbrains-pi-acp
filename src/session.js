@@ -23,6 +23,11 @@ const BACKGROUND_STATUS = { running: 'backgroundRunning', succeeded: 'background
   cancelled: 'backgroundCancelled', timed_out: 'backgroundTimedOut', output_limit: 'backgroundOutputLimit' };
 // 命名扩展通常在回复后几秒内完成；超过此时间仍未命名才推送兜底标题。
 const TITLE_DELAY = 10000;
+// 缓存的正文超过此长度仍未出现工具调用，按最终回复开始流式发送。
+const NARRATION_LIMIT = 400;
+// 不在对话中新增条目的更新，不会隔开客户端拼接的相邻思考片段。
+const STATE_UPDATES = new Set(['usage_update', 'session_info_update', 'available_commands_update', 'config_option_update',
+  'current_mode_update', 'openidea_background_tasks']);
 
 // 一个 ACP 会话，对应一个 pi RPC 子进程。负责配置、提示回合、pi 事件到 session/update 的转换和历史回放。
 export class Session {
@@ -41,6 +46,8 @@ export class Session {
     this.backgroundPendingFinish = false;
     this.backgroundReported = '[]';
     this.messageId = randomUUID();
+    this.narration = null;
+    this.held = '';
     this.cards = new Set();
     this.retryId = null;
     this.titled = false;
@@ -52,6 +59,7 @@ export class Session {
   }
 
   update(update) {
+    if (!STATE_UPDATES.has(update.sessionUpdate)) this.lastChunk = null;
     this.agent.notify('session/update', { sessionId: this.id, update });
   }
 
@@ -76,6 +84,7 @@ export class Session {
   }
 
   fail(error) {
+    this.settleNarration('text');
     this.failure = error;
     this.clearBackgroundTimer();
     this.backgroundPendingFinish = false;
@@ -359,29 +368,38 @@ export class Session {
         if (event.message?.role !== 'assistant') break;
         this.messageId = randomUUID();
         this.blocks.clear();
+        this.narration = null;
+        this.held = '';
         if (turn) { turn.error = null; turn.stopReason = 'end_turn'; }
         break;
       case 'message_update': {
         const delta = event.assistantMessageEvent;
         // 模型生成参数期间就展示工具调用，写大文件时界面不至于没有动静。
-        if (delta?.type === 'toolcall_start') this.announceTool(delta.id, delta.toolName);
+        if (delta?.type === 'toolcall_start') {
+          this.settleNarration('thought');
+          this.announceTool(delta.id, delta.toolName);
+        }
         if (delta?.type === 'toolcall_end') {
           this.announceTool(delta.toolCall?.id, delta.toolCall?.name, delta.toolCall?.arguments);
         }
         if (delta?.type !== 'text_delta' && delta?.type !== 'thinking_delta') break;
         this.blocks.set(delta.contentIndex, (this.blocks.get(delta.contentIndex) ?? '') + delta.delta);
-        this.chunk(delta.type === 'text_delta' ? 'text' : 'thinking', delta.delta);
+        if (delta.type === 'text_delta') this.say(delta.delta);
+        else this.chunk('thinking', delta.delta);
         break;
       }
       case 'message_end': {
         const message = event.message;
         if (message?.role === 'custom' && message.customType === 'background-task-finished') this.trackBackground(message.details);
         if (message?.role !== 'assistant') break;
+        this.settleNarration((message.content ?? []).some(block => block.type === 'toolCall') ? 'thought' : 'text');
         // 补发未流式输出的部分，例如不支持流式的提供商。
         for (const [index, block] of (message.content ?? []).entries()) {
           const text = block.type === 'text' ? block.text : block.type === 'thinking' ? block.thinking : null;
           const streamed = this.blocks.get(index) ?? '';
-          if (text?.startsWith(streamed) && text.length > streamed.length) this.chunk(block.type, text.slice(streamed.length));
+          if (!text?.startsWith(streamed) || text.length <= streamed.length) continue;
+          if (block.type === 'text') this.say(text.slice(streamed.length));
+          else this.chunk('thinking', text.slice(streamed.length));
         }
         if (['error', 'aborted'].includes(message.stopReason)) this.failUnexecutedTools();
         if (!turn) break;
@@ -458,10 +476,33 @@ export class Session {
     }
   }
 
+  // narration 是带工具调用的助手消息中的正文（过程说明），以思考发送，与模型自身的思考分开。
   chunk(type, text, messageId = this.messageId) {
-    const thought = type === 'thinking';
+    const thought = type === 'thinking' || type === 'narration';
+    // 客户端把相邻的思考片段拼成一条，模型思考与过程说明之间补空行分隔。
+    if (thought && this.lastChunk && this.lastChunk !== type && this.lastChunk !== 'text') text = `\n\n${text}`;
     this.update({ sessionUpdate: thought ? 'agent_thought_chunk' : 'agent_message_chunk',
-      messageId: thought ? `${messageId}:thought` : messageId, content: { type: 'text', text } });
+      messageId: thought ? `${messageId}:${type === 'thinking' ? 'thought' : 'narration'}` : messageId,
+      content: { type: 'text', text } });
+    this.lastChunk = type;
+  }
+
+  // OpenIDEA 只把思考和工具调用折叠成一组，正文会把组切断。带工具调用的消息中的正文是过程说明，改以思考发送，
+  // 使一轮工作折叠为一组，只有最终回复单独显示。流式输出时尚不知道后面是否调用工具，先缓存正文：
+  // 出现工具调用即按过程说明发送；消息结束仍无工具调用，或缓存超过 NARRATION_LIMIT，按回复发送。
+  say(text) {
+    if (!this.agent.openidea || this.narration === 'text') return this.chunk('text', text);
+    if (this.narration === 'thought') return this.chunk('narration', text);
+    this.held += text;
+    if (this.held.length > NARRATION_LIMIT) this.settleNarration('text');
+  }
+
+  settleNarration(mode) {
+    if (!this.agent.openidea || this.narration) return;
+    this.narration = mode;
+    const held = this.held;
+    this.held = '';
+    if (held) this.chunk(mode === 'text' ? 'text' : 'narration', held);
   }
 
   // 工具调用尚未执行：首次发送 tool_call，参数完整后补充标题、输入和位置。
@@ -669,8 +710,9 @@ export class Session {
           if (content) this.update({ sessionUpdate: 'user_message_chunk', messageId: entry.id, content });
         }
       } else if (message?.role === 'assistant') {
+        const narrated = this.agent.openidea && (message.content ?? []).some(block => block.type === 'toolCall');
         for (const block of message.content ?? []) {
-          if (block.type === 'text' && block.text) this.chunk('text', block.text, entry.id);
+          if (block.type === 'text' && block.text) this.chunk(narrated ? 'narration' : 'text', block.text, entry.id);
           else if (block.type === 'thinking' && block.thinking) this.chunk('thinking', block.thinking, entry.id);
           else if (block.type === 'toolCall') {
             tools.set(block.id, { name: block.name, args: block.arguments });

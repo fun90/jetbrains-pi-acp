@@ -222,6 +222,40 @@ test('后台任务以计划显示在输入框上方：启动时运行中，回�
     '非 OpenIDEA 客户端不应收到扩展更新');
 });
 
+test('OpenIDEA 客户端中带工具调用的消息正文以思考发送，最终回复仍为消息，回放一致；其他客户端不变', async t => {
+  // 相邻的同类片段合并：替身的回复分流式和补发两段发出。
+  const kinds = updates => updates.filter(update => ['agent_message_chunk', 'agent_thought_chunk'].includes(update.sessionUpdate))
+    .reduce((all, update) => {
+      if (all.at(-1)?.[0] === update.sessionUpdate) all.at(-1)[1] += update.content.text;
+      else all.push([update.sessionUpdate, update.content.text]);
+      return all;
+    }, []);
+  const ide = await client(t);
+  await ide.request('initialize', { protocolVersion: 1, clientCapabilities: {},
+    clientInfo: { name: 'OpenIDEA', version: '1.0.0' } });
+  const { sessionId: sid } = await newSession(ide);
+  assert.equal((await prompt(ide, sid, 'narrate')).result.stopReason, 'end_turn');
+  const live = kinds(ide.updates(sid));
+  assert.deepEqual(live, [['agent_thought_chunk', '想一想\n\n先读文件。'], ['agent_message_chunk', '结论：文件为空']]);
+  const thought = ide.updates(sid).find(update => update.content?.text?.includes('先读'));
+  const tool = ide.updates(sid).find(update => update.sessionUpdate === 'tool_call');
+  assert.ok(ide.updates(sid).indexOf(thought) < ide.updates(sid).indexOf(tool), '说明应在工具调用之前发出');
+  const from = ide.records.length;
+  await ide.request('session/load', { sessionId: sid, cwd: root, mcpServers: [] });
+  assert.deepEqual(kinds(ide.updates(sid, from)), live);
+
+  const long = await prompt(ide, sid, 'narrate-long');
+  assert.equal(long.result.stopReason, 'end_turn');
+  const longText = ide.updates(sid).find(update => update.content?.text?.startsWith('长'));
+  assert.equal(longText.sessionUpdate, 'agent_message_chunk', '超过缓存上限的正文按回复发送');
+
+  const other = await client(t);
+  await initialize(other);
+  const { sessionId: plain } = await newSession(other);
+  await prompt(other, plain, 'narrate');
+  assert.deepEqual(kinds(other.updates(plain)), [['agent_thought_chunk', '想一想'], ['agent_message_chunk', '先读文件。结论：文件为空']]);
+});
+
 test('OpenIDEA 客户端收到运行中后台任务列表，任务结束后收到空列表，避免空闲回收时终止任务', async t => {
   const c = await client(t);
   await c.request('initialize', { protocolVersion: 1, clientCapabilities: {},

@@ -79,6 +79,39 @@ function run(message) {
     send({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: '提供商出错' } });
     return settle(false);
   }
+  if (message === 'narrate-long') {
+    // 正文超过缓存上限仍无工具调用：此前的正文按回复发出，之后才出现的工具调用不改变它。
+    const update = assistantMessageEvent => send({ type: 'message_update', assistantMessageEvent });
+    const call = { id: 'call-long', name: 'read', arguments: { path: 'a.txt' } };
+    const text = '长'.repeat(500);
+    const content = [{ type: 'text', text }, { type: 'toolCall', ...call }];
+    send({ type: 'message_start', message: { role: 'assistant' } });
+    update({ type: 'text_delta', contentIndex: 0, delta: text });
+    update({ type: 'toolcall_start', contentIndex: 1, id: call.id, toolName: call.name });
+    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'toolUse', content } });
+    send({ type: 'tool_execution_start', toolCallId: call.id, toolName: call.name, args: call.arguments });
+    send({ type: 'tool_execution_end', toolCallId: call.id, toolName: call.name, isError: false, result: { content: [] } });
+    return settle(false);
+  }
+  if (message === 'narrate') {
+    // 模拟一轮工作：先说明再调用工具，最后给出不带工具调用的结论。
+    const update = assistantMessageEvent => send({ type: 'message_update', assistantMessageEvent });
+    const call = { id: 'call-narrate', name: 'read', arguments: { path: 'a.txt' } };
+    const content = [{ type: 'thinking', thinking: '想一想' }, { type: 'text', text: '先读文件。' }, { type: 'toolCall', ...call }];
+    append({ type: 'message', message: { role: 'assistant', stopReason: 'toolUse', content } });
+    send({ type: 'message_start', message: { role: 'assistant' } });
+    update({ type: 'thinking_delta', contentIndex: 0, delta: '想一想' });
+    update({ type: 'text_delta', contentIndex: 1, delta: '先读' });
+    update({ type: 'text_delta', contentIndex: 1, delta: '文件。' });
+    update({ type: 'toolcall_start', contentIndex: 2, id: call.id, toolName: call.name });
+    update({ type: 'toolcall_end', contentIndex: 2, toolCall: call });
+    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'toolUse', content } });
+    send({ type: 'tool_execution_start', toolCallId: call.id, toolName: call.name, args: call.arguments });
+    send({ type: 'tool_execution_end', toolCallId: call.id, toolName: call.name, isError: false, result: { content: [] } });
+    append({ type: 'message', message: { role: 'toolResult', toolCallId: call.id, toolName: call.name, content: [], isError: false } });
+    reply('结论：文件为空');
+    return settle(false);
+  }
   if (message.startsWith('stream-')) {
     // 模拟模型流式生成工具调用。
     const update = assistantMessageEvent => send({ type: 'message_update', assistantMessageEvent });
