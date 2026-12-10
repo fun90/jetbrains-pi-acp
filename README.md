@@ -4,7 +4,7 @@
 
 Connect the [pi coding agent](https://github.com/earendil-works/pi) to JetBrains IDEs through ACP, with session history, permission modes, and file diffs. It implements the stable ACP v1 protocol and runs on Windows, macOS, and Linux.
 
-Requires **Node.js 22.19.0+** and a JetBrains IDE with ACP support, such as IntelliJ IDEA with the Air plugin (`com.intellij.air`). The npm package includes pi `1.6.1`; no global pi installation or build step is required.
+Requires **Node.js 22.19.0+** and a JetBrains IDE with ACP support, such as IntelliJ IDEA with the Air plugin (`com.intellij.air`). The npm package includes pi `1.9.0`; no global pi installation or build step is required.
 
 ## Quick start
 

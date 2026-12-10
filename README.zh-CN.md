@@ -4,7 +4,7 @@
 
 通过 ACP 将 [pi coding agent](https://github.com/earendil-works/pi) 连接到 JetBrains IDE，支持历史会话、权限模式和文件 diff。实现 ACP v1 稳定版协议，可在 Windows、macOS 和 Linux 上运行。
 
-需要 **Node.js 22.19.0+** 和支持 ACP 的 JetBrains IDE，例如安装了 Air 插件（`com.intellij.air`）的 IntelliJ IDEA。npm 包自带 pi `1.6.1`，无需全局安装 pi，也无需构建。
+需要 **Node.js 22.19.0+** 和支持 ACP 的 JetBrains IDE，例如安装了 Air 插件（`com.intellij.air`）的 IntelliJ IDEA。npm 包自带 pi `1.9.0`，无需全局安装 pi，也无需构建。
 
 ## 快速开始
 
