@@ -128,6 +128,10 @@ export class Agent {
     this.clientCapabilities = object(params.clientCapabilities) ? params.clientCapabilities : {};
     // OpenIDEA 的扩展更新（如 openidea_background_tasks）不在 ACP 标准内，只发给 OpenIDEA。
     this.openidea = object(params.clientInfo) && params.clientInfo.name === 'OpenIDEA';
+    // OpenIDEA 与 JetBrains IDE 的 AI 插件（clientInfo.name 为 air-plugin:<IDE>）会把相邻的思考和工具调用折叠成一组，
+    // 过程说明以思考发送后，一轮工作只显示为一组加最终回复。
+    this.narrate = this.openidea || (object(params.clientInfo) && typeof params.clientInfo.name === 'string' &&
+      params.clientInfo.name.startsWith('air-plugin:'));
     this.initialized = true;
     // 终端登录：客户端追加环境变量重新运行适配器，进入 pi 交互界面执行 /login。
     // 声明 auth.terminal 的客户端沿用原启动参数；JetBrains Air 只在 _meta 中声明 terminal-auth，且不带原启动参数。

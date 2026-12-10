@@ -222,7 +222,7 @@ test('后台任务以计划显示在输入框上方：启动时运行中，回�
     '非 OpenIDEA 客户端不应收到扩展更新');
 });
 
-test('OpenIDEA 客户端中带工具调用的消息正文以思考发送，最终回复仍为消息，回放一致；其他客户端不变', async t => {
+test('OpenIDEA 与 JetBrains IDE 客户端中带工具调用的消息正文以思考发送，最终回复仍为消息，回放一致；其他客户端不变', async t => {
   // 相邻的同类片段合并：替身的回复分流式和补发两段发出。
   const kinds = updates => updates.filter(update => ['agent_message_chunk', 'agent_thought_chunk'].includes(update.sessionUpdate))
     .reduce((all, update) => {
@@ -248,6 +248,16 @@ test('OpenIDEA 客户端中带工具调用的消息正文以思考发送，最�
   assert.equal(long.result.stopReason, 'end_turn');
   const longText = ide.updates(sid).find(update => update.content?.text?.startsWith('长'));
   assert.equal(longText.sessionUpdate, 'agent_message_chunk', '超过缓存上限的正文按回复发送');
+
+  // JetBrains IDE 同样折叠过程说明，但不接收 OpenIDEA 的扩展更新。
+  const idea = await client(t);
+  await idea.request('initialize', { protocolVersion: 1, clientCapabilities: {},
+    clientInfo: { name: 'air-plugin:idea', version: '263.7307.374' } });
+  const { sessionId: ideaSid } = await newSession(idea);
+  await prompt(idea, ideaSid, 'narrate');
+  assert.deepEqual(kinds(idea.updates(ideaSid)), live);
+  await prompt(idea, ideaSid, 'background');
+  assert.ok(!idea.updates(ideaSid).some(update => update.sessionUpdate === 'openidea_background_tasks'));
 
   const other = await client(t);
   await initialize(other);

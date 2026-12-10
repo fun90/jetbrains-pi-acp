@@ -487,18 +487,18 @@ export class Session {
     this.lastChunk = type;
   }
 
-  // OpenIDEA 只把思考和工具调用折叠成一组，正文会把组切断。带工具调用的消息中的正文是过程说明，改以思考发送，
+  // OpenIDEA 和 JetBrains IDE 只把思考和工具调用折叠成一组，正文会把组切断。带工具调用的消息中的正文是过程说明，改以思考发送，
   // 使一轮工作折叠为一组，只有最终回复单独显示。流式输出时尚不知道后面是否调用工具，先缓存正文：
   // 出现工具调用即按过程说明发送；消息结束仍无工具调用，或缓存超过 NARRATION_LIMIT，按回复发送。
   say(text) {
-    if (!this.agent.openidea || this.narration === 'text') return this.chunk('text', text);
+    if (!this.agent.narrate || this.narration === 'text') return this.chunk('text', text);
     if (this.narration === 'thought') return this.chunk('narration', text);
     this.held += text;
     if (this.held.length > NARRATION_LIMIT) this.settleNarration('text');
   }
 
   settleNarration(mode) {
-    if (!this.agent.openidea || this.narration) return;
+    if (!this.agent.narrate || this.narration) return;
     this.narration = mode;
     const held = this.held;
     this.held = '';
@@ -710,7 +710,7 @@ export class Session {
           if (content) this.update({ sessionUpdate: 'user_message_chunk', messageId: entry.id, content });
         }
       } else if (message?.role === 'assistant') {
-        const narrated = this.agent.openidea && (message.content ?? []).some(block => block.type === 'toolCall');
+        const narrated = this.agent.narrate && (message.content ?? []).some(block => block.type === 'toolCall');
         for (const block of message.content ?? []) {
           if (block.type === 'text' && block.text) this.chunk(narrated ? 'narration' : 'text', block.text, entry.id);
           else if (block.type === 'thinking' && block.thinking) this.chunk('thinking', block.thinking, entry.id);
