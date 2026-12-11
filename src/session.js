@@ -690,7 +690,9 @@ export class Session {
       requestedSchema: { type: 'object', ...(custom ? {} : { required: ['value'] }),
         properties: { value, ...(custom ? { value__other: { type: 'string', title: t('customAnswer') } } : {}) } } });
     const content = result?.action === 'accept' ? result.content : undefined;
-    const typed = custom && typeof content?.value__other === 'string' ? content.value__other.trim() : '';
+    // Air 把 Other 行的输入写进选择字段本身，不属于选项的文本同样算自定义回答。
+    const typed = !custom ? '' : typeof content?.value__other === 'string' && content.value__other.trim() ? content.value__other.trim()
+      : typeof content?.value === 'string' && !shown.includes(content.value) ? content.value.trim() : '';
     let answer = content?.value;
     // 选择题回传扩展提供的原始选项文本；填写了自定义回答时优先回传原文，都没填则回传自定义选项由扩展再弹输入框。
     if (typed) answer = typed;

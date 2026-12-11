@@ -89,15 +89,17 @@ export function questionnaireSchema(questions, customTitle) {
 }
 
 // 表单结果换算为每题的回答：单选 { option } 选项序号、{ text } 自定义文本或 {} 未作答；多选 { reply } 回复文本。
+// JetBrains Air 把 Other 行的输入写进选择字段本身（__other 字段为空），因此选择字段中不属于选项的文本也算自定义回答。
 export function questionnaireAnswers(questions, content) {
   return questions.map((question, index) => {
     const value = content?.[`q${index}`];
     const other = content?.[`q${index}__other`];
-    const text = typeof other === 'string' ? other.trim() : '';
     const choices = question.options.map(choice);
+    const values = (Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string');
+    const text = [typeof other === 'string' ? other : '', ...values.filter(item => !choices.includes(item))]
+      .map(item => item.trim()).filter(Boolean).join('; ');
     if (question.multi) {
-      const picked = [...new Set((Array.isArray(value) ? value : []).map(item => choices.indexOf(item)))]
-        .filter(option => option >= 0).sort((a, b) => a - b);
+      const picked = [...new Set(values.map(item => choices.indexOf(item)))].filter(option => option >= 0).sort((a, b) => a - b);
       return { reply: `${picked.map(option => option + 1).join(',')}${text ? `; ${text}` : ''}` };
     }
     if (text) return { text };

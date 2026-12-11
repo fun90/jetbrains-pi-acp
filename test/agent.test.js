@@ -194,15 +194,22 @@ test('扩展对话框按客户端能力转成表单，扩展命令通知显示�
   c.send({ jsonrpc: '2.0', id: typedForm.id, result: { action: 'accept', content: { value: '甲 — 说明', value__other: ' 丙 ' } } });
   await typed;
   assert.match(messageText(c.updates(sid)), /选择了丙/);
+  // Air 把 Other 行的输入写进选择字段本身，__other 为空。
+  const inline = prompt(c, sid, 'ask-numbered');
+  const inlineForm = await c.wait(record => record.method === 'elicitation/create' &&
+    ![ask.id, form.id, typedForm.id].includes(record.id));
+  c.send({ jsonrpc: '2.0', id: inlineForm.id, result: { action: 'accept', content: { value: ' 丁 ' } } });
+  await inline;
+  assert.match(messageText(c.updates(sid)), /选择了丁/);
   const empty = prompt(c, sid, 'ask-numbered');
   const emptyForm = await c.wait(record => record.method === 'elicitation/create' &&
-    ![ask.id, form.id, typedForm.id].includes(record.id));
+    ![ask.id, form.id, typedForm.id, inlineForm.id].includes(record.id));
   c.send({ jsonrpc: '2.0', id: emptyForm.id, result: { action: 'accept', content: { value: '' } } });
   await empty;
   assert.match(messageText(c.updates(sid)), /选择了3\. Type something\./);
   const cancelled = prompt(c, sid, 'ask-numbered');
   const cancelledForm = await c.wait(record => record.method === 'elicitation/create' &&
-    ![ask.id, form.id, typedForm.id, emptyForm.id].includes(record.id));
+    ![ask.id, form.id, typedForm.id, inlineForm.id, emptyForm.id].includes(record.id));
   c.send({ jsonrpc: '2.0', id: cancelledForm.id, result: { action: 'cancel' } });
   await cancelled;
   assert.match(messageText(c.updates(sid)), /已取消/);
@@ -233,7 +240,7 @@ test('多题问卷合并为一个分页表单，提交后按顺序代答扩展�
 
   // 单选选项、多选勾选含分号的自定义文本、纯数字自定义文本都原样到达扩展；全程只弹一个表单。
   let { form, running, from } = await ask('questionnaire', { action: 'accept', content: {
-    q0: '乙 — 说明二', q1: ['C — c', 'A — a'], q1__other: '自定义;含分号', q2__other: ' 2 ' } });
+    q0: '乙 — 说明二', q1: ['C — c', 'A — a'], q1__other: '自定义;含分号', q2: ' 2 ', q2__other: '' } });
   const schema = form.params.requestedSchema;
   assert.deepEqual(Object.keys(schema.properties), ['q0', 'q0__other', 'q1', 'q1__other', 'q2', 'q2__other']);
   assert.equal(schema.required, undefined);

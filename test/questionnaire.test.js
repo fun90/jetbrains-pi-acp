@@ -36,10 +36,13 @@ test('只认与题目对应的扩展对话框', () => {
 test('表单结果换算为逐题回答', () => {
   const questions = parseQuestions({ questions: [question, { ...question, question: '多选？', multiSelect: true }] });
   assert.deepEqual(questionnaireAnswers(questions, { q0: '乙 — 二', q1: ['乙 — 二', '甲 — 一', '乙 — 二', '未知'] }),
-    [{ option: 1 }, { reply: '1,2' }]);
+    [{ option: 1 }, { reply: '1,2; 未知' }]);
   assert.deepEqual(questionnaireAnswers(questions, { q0: '乙 — 二', q0__other: ' 自定义 ', q1__other: '只填文本' }),
     [{ text: '自定义' }, { reply: '; 只填文本' }]);
   assert.deepEqual(questionnaireAnswers(questions, { q0: '', q0__other: '  ' }), [{}, { reply: '' }]);
+  // Air 把 Other 行的输入写进选择字段本身。
+  assert.deepEqual(questionnaireAnswers(questions, { q0: ' 选1. 自定义 ', q0__other: '', q1: ['甲 — 一', '其他'] }),
+    [{ text: '选1. 自定义' }, { reply: '1; 其他' }]);
 });
 
 test('只有一题时题目和预览放进表单说明，多题时使用通用说明', () => {
